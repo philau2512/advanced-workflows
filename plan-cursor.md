@@ -1,5 +1,5 @@
 ---
-description: 🧭 Cursor-native phased planning. Grounds every path in real files, then publishes exactly ONE plan into the Cursor plan UI: each phase becomes a checklist item carrying full implementation contracts, and live progress ticks update it in place.
+description: Cursor-native phased planning. Grounds every path in real files, then publishes exactly ONE plan into the Cursor plan UI: each phase becomes a checklist item carrying full implementation contracts, and live progress ticks update it in place.
 argument-hint: "[feature or task]"
 ---
 
@@ -7,250 +7,93 @@ argument-hint: "[feature or task]"
 
 $ARGUMENTS
 
----
+## Purpose & Core Invariants
 
-## 🎯 Purpose
+Produce a grounded, implementation-ready plan whose **only deliverable is the Cursor plan UI** (no `plans/` folder, no phase files, no flags):
+1. **Zero Hallucinated Paths:** Read every cited file, model, class, and function during Stage 1 before citing it.
+2. **Single `CreatePlan` Artifact:** Publish once via `CreatePlan`; write nothing to the repo during planning. Never begin implementation before `create plan success uri=...`.
+3. **1:1 Checklist Parity:** Every `## Phase NN — <Title>` heading maps 1:1 to a checklist item with exact id `phase-NN-<slug>`.
+4. **Contract Depth, Not Prose:** Earn space with signatures, types, file lists, verify commands, and rollback lines—cut intent paragraphs first.
+5. **Atomic Phases & Schema Safety:** Each phase leaves the repo working, tags files `[NEW]`/`[MODIFY]`/`[DELETE]`, and uses **Expand & Contract** for DB migrations (nullable/default -> dual write -> backfill -> read switch -> drop).
+6. **Budget & Ticking:** Fit remaining output budget (split phases or use tables if needed, never drop required elements). Update progress solely via `TodoWrite merge=true`.
 
-Produce a grounded, implementation-ready plan whose **only artifact is the Cursor plan UI**: one plan, one checklist, one item per phase, with real engineering depth inside each phase section. No `plans/` folder, no phase files, no flags — the request text alone decides depth.
-
-> **IRON INVARIANTS:**
-> 1. **ZERO HALLUCINATED PATHS:** Every file, model, class and function cited must be read during Stage 1 before it enters the plan.
-> 2. **THE PLAN UI IS THE DELIVERABLE:** Exactly one `CreatePlan` call publishes the plan. Nothing is written to the repository during planning.
-> 3. **PHASES ARE THE CHECKLIST:** Every phase is one checklist item with a stable id `phase-NN-<slug>`, matching its `## Phase NN — <Title>` heading 1:1.
-> 4. **CONTRACT DEPTH, NOT PROSE DEPTH:** A phase earns its space with signatures, types, file lists, a verify command and a rollback line. Paragraphs of intent earn nothing and are cut first.
-> 5. **ATOMIC, TESTABLE PHASES:** Each phase leaves the repo working, declares its own verification command, and tags file ownership `[NEW]` / `[MODIFY]` / `[DELETE]`.
-> 6. **BUDGET-AWARE PUBLISHING:** The payload must fit the model's *remaining* output budget, which shrinks as the conversation grows. When it does not fit, split phases or compress into tables — never drop required elements.
-> 7. **TICKS ARE THE ONLY PROGRESS CHANNEL:** Status changes go through `TodoWrite merge=true`; the plan is never re-published.
+If `$ARGUMENTS` is empty or ambiguous, ask **one** clarifying question before starting.
 
 ---
 
-## ⚙️ Usage
+## 3-Stage Protocol
 
-```text
-/plan-cursor <feature description or technical task>
-```
+### Stage 1 — Ground in Codebase Reality
+- Inspect entry points, models, services, handlers, and affected call sites (`fast_context_search`, `grep_search`, symbol lookup) to bound blast radius.
+- Locate existing tests and exact runner commands (`Taskfile.yml` / `package.json` / `pytest.ini`); record what is already implemented so it isn't re-planned.
 
-There are no flags. If `$ARGUMENTS` is empty or the request has two plausible readings, ask **one** clarifying question, then run the protocol — never guess scope silently.
+### Stage 2 — Compose the Plan
+- Split into **3–6 sequential phases** (e.g., Foundation & Contracts -> Core Domain Logic -> Integration & Presentation -> Verification & Polish).
+- Follow the **Phase Section Spec** (mark N/A items explicitly as `None — <reason>`). Compress prose into tables; draft `todos` last so ids/headings match 1:1.
 
----
-
-## 🔬 3-Stage Protocol
-
-### Stage 1 — Ground in codebase reality
-
-- Inspect with search tools (`fast_context_search`, `grep_search`, symbol lookup) before writing a single line of the plan.
-- Pin down the real entry points, models, services, handlers and their exact paths.
-- Enumerate every call-site for anything whose signature changes, so the blast radius is known, not assumed.
-- Locate the test files that exist and the command that actually runs them in this repo (read `Taskfile.yml` / `package.json` / `pytest.ini` rather than inventing one).
-- Record what is already implemented, so the plan does not re-plan existing work.
-
-### Stage 2 — Compose the plan
-
-- Decompose into **3 to 6 sequential phases**, each independently testable and each delivering one observable thing.
-- Typical shape (adapt, never force): Foundation & Contracts → Core Domain Logic → Integration & Presentation → Verification & Polish.
-- Write each phase section against the **Phase Section Spec** below; an element that does not apply gets an explicit `None — <reason>`, not silence.
-- Compress prose, not structure: prefer one table row over three sentences.
-- Draft the checklist items last, so ids and headings are copied, not remembered.
-
-### Stage 3 — Self-check, then publish
-
-Run the **Completeness Gate** (8 checks) at the bottom of this file, then call `CreatePlan`. Confirm the tool result reads `create plan success uri=…`; an error or an empty uri means the plan does **not** exist and must be resent, corrected.
+### Stage 3 — Completeness Gate & Publish
+Run the **8-Point Gate**, then call `CreatePlan` **once**. Verify `create plan success uri=...`; if error/empty uri, fix and resend.
 
 ---
 
-## 📨 Publish Contract (`CreatePlan`)
+## Publish Contract (`CreatePlan`) & Budget
 
 ```jsonc
 {
-  "name": "<feature-slug>",                       // e.g. "fleet-cost-hub"
-  "overview": "<one sentence describing the delivered outcome>",
-  "plan": "<the markdown body built from the spec below>",
+  "name": "<feature-slug>",
+  "overview": "<one-sentence delivered outcome>",
+  "plan": "<markdown body>",
   "todos": [
-    { "id": "phase-01-foundation",   "content": "Phase 1: Foundation & Contracts",    "status": "pending" },
-    { "id": "phase-02-domain-logic", "content": "Phase 2: Core Domain Logic",         "status": "pending" },
-    { "id": "phase-03-integration",  "content": "Phase 3: Integration & Presentation","status": "pending" },
-    { "id": "phase-04-verification", "content": "Phase 4: Verification & Rollback",   "status": "pending" }
+    { "id": "phase-01-foundation", "content": "Phase 1: Foundation & Contracts", "status": "pending" }
   ]
 }
 ```
 
-**Hard rules — each comes from how this call is really consumed, not from taste:**
-
-- `plan`, `overview` and `todos` are all required and `todos` must hold at least one item. An empty call is rejected outright and leaves the conversation believing a plan exists.
-- Only `name`, `overview`, `plan`, `todos` are available. `phases` and `is_project` are **not** exposed by the tool schema — sending them yields a plan the UI ignores.
-- Checklist ids must be exactly `phase-NN-<slug>` and must match the body headings. Progress is matched **by id** and fails **silently** on mismatch: no error, just an unticked list.
-- Statuses are `pending` | `in_progress` | `completed` | `cancelled` (underscores, never hyphens).
-- Call `CreatePlan` **once**. A second call resets ticks already in flight and drops the plan `name`. If scope changes mid-run, adjust in conversation and keep ticking — do not republish.
-
-### Payload budget (grounded, not a style limit)
-
-The whole argument is emitted inside **one model response**, and the backend applies no size cap of its own, so the limit is the provider's output budget:
-
-| Quantity | Value | Source |
-| :--- | :--- | :--- |
-| Default output budget | `65536` tokens | `providerDefaultMaxOutputTokens` |
-| Safety margin subtracted | `1024` tokens | `providerOutputSafetyTokens` |
-| Effective budget, late session | `contextWindow − promptTokens − 1024` | dynamic |
-
-Working rule: keep the entire `CreatePlan` call under **~4K tokens** (roughly 300–400 markdown lines). Early in a session that is trivial; after a long session the remaining budget can drop below 10K tokens, and a cut response loses the **whole plan**, not a paragraph. If the plan genuinely needs more, split it into two plans by area rather than one oversized call.
+- **Hard Schema Rules:** Only `name`, `overview`, `plan`, `todos` exist (`phases`/`is_project` are ignored by UI). All 4 fields required (`todos >= 1`, statuses: `pending` | `in_progress` | `completed` | `cancelled` with underscores). Checklist ids must match `phase-NN-<slug>` or progress sync fails silently. Never call `CreatePlan` twice (resets ticks and drops `name`).
+- **Payload Budget:** Effective limit is `contextWindow - promptTokens - 1024` (default max `65536`, safety margin `1024`). Keep the `CreatePlan` call under **~4K tokens** (~300–400 lines); late in a session, split into two plans by area rather than truncating required elements.
 
 ---
 
-## 📐 Phase Section Spec (the depth requirement)
+## Phase Section Spec (30–60 lines per phase)
 
-Every `## Phase NN — <Title>` section must contain these seven elements, in this order. This is what replaced the old per-phase files, so it is the actual depth bar:
+Every `## Phase NN — <Title>` **must** include these 7 non-cuttable elements in order:
 
-| # | Element | Minimum content | Cuttable? |
-| :-: | :--- | :--- | :---: |
-| 1 | **Deliverable** | One observable thing (applied migration, exported type, passing endpoint) | No |
-| 2 | **Files** | Every touched path with `[NEW]`/`[MODIFY]`/`[DELETE]` and a one-line purpose | No |
-| 3 | **Contract** | Real signatures / struct or interface shapes / schema diff for what this phase introduces | No |
-| 4 | **Steps** | 3–7 ordered actions, each naming the symbol or file it changes, with edge-case notes | No |
-| 5 | **Verify** | The exact runnable command **plus** the expected result | No |
-| 6 | **Risk & Rollback** | The failure mode most likely in this phase, and the command/step that undoes it | No |
-| 7 | **Depends on** | Prior phase ids, or `None` | No |
-
-Target: **30–60 lines per phase**. Below 30 lines the phase is a to-do, not a plan. Above 60 lines the phase is doing two jobs — split it.
-
-### Contract element, by stack
-
-- Backend / Go, Python, TS: the new or changed function signature, the struct/dataclass/interface shape, and the DB column or migration line.
-- Frontend: the props/state contract of the changed component and the API shape it consumes.
-- Tooling / config: the exact key being added and its consumer.
-
-Write signatures, not implementations. A 60-line function body inside a plan is noise; a two-line signature plus an edge-case note is the contract.
+| # | Element | Minimum Content |
+| :-: | :--- | :--- |
+| 1 | **Deliverable** | One observable output (migration, exported type, passing endpoint) |
+| 2 | **Files** | Every path tagged `[NEW]`/`[MODIFY]`/`[DELETE]` + one-line purpose |
+| 3 | **Contract** | Signatures, struct/interface/props shapes, or schema/config diff (no full function bodies) |
+| 4 | **Steps** | 3–7 ordered actions naming symbol/file + edge-case notes (`null`, `0`, duplicates) |
+| 5 | **Verify** | Exact runnable repo command + expected pass result |
+| 6 | **Risk & Rollback** | Most likely failure mode + exact undo command/step |
+| 7 | **Depends on** | Prior phase ids or `None` |
 
 ---
 
-## 📄 Plan Body Template
+## Plan Body Template (`plan` argument)
 
-This markdown **is** the `plan` argument that the Cursor plan UI renders.
-
-```markdown
-# Implementation Plan: [Feature Name]
-
-## Goal & Outcome
-- **Goal:** [what exists when this plan is done]
-- **Observable outcome:** [the behavior a user or a test can verify]
-- **Effort:** [total estimate] | **Priority:** [P1|P2|P3]
-- **Non-goals:** [explicitly out of scope, with the reason]
-
-## Verified Baseline
-- `[path/to/entry.ext]` — [what it does today, read this session]
-- `[path/to/model.ext]` — [shape of the data being changed]
-- `[path/to/test.ext]` — [existing coverage and the command that runs it]
-
-## Architecture & Data Flow
-
-\`\`\`mermaid
-graph TD
-    Client["Caller / UI"] --> API["Endpoint"]
-    API --> Service["Domain Service"]
-    Service --> DB[("Store")]
-\`\`\`
-
-## Phase Map
-
-| Phase | Checklist id | Deliverable | Depends on | Effort |
-| :---: | :--- | :--- | :--- | :---: |
-| 1 | `phase-01-foundation` | [thing] | None | 1.5h |
-| 2 | `phase-02-domain-logic` | [thing] | `phase-01-foundation` | 2h |
-
-## Cross-Cutting Concerns
-- **Security & authorization:** [where checks land, what is tenant-scoped]
-- **Performance:** [index, query count, pagination, N+1 guards]
-- **Observability:** [log keys, metrics, error surface]
-- **Data integrity:** [transaction boundaries, idempotency]
+- `# Implementation Plan: [Feature Name]`
+- `## Goal & Outcome`: Goal, Observable outcome, Effort | Priority (`P1|P2|P3`), Non-goals.
+- `## Verified Baseline`: `[path]` — current behavior / data shape / test command (read this session).
+- `## Architecture & Data Flow`: Mermaid `graph TD`.
+- `## Phase Map`: Table `Phase | Checklist id (phase-NN-<slug>) | Deliverable | Depends on | Effort`.
+- `## Cross-Cutting Concerns`: Security/auth/tenant scope, Performance (indexes/N+1/pagination), Observability, Data integrity (transactions/idempotency).
+- `## Phase 01 — <Title>` .. `## Phase NN — Verification & Polish`: Identical 7-element structure (`Deliverable`, `Depends on`, `Files`, `Contract`, `Steps`, `Verify`, `Risk & Rollback`). Final phase includes a `Scenario | Input | Expected | Failure guard` verification matrix.
 
 ---
 
-## Phase 01 — Foundation & Contracts
+## Execution Ticking & Completeness Gate
 
-**Deliverable:** [single observable output]
-**Depends on:** None
+**Live Ticking (`TodoWrite`):**
+- Before starting a phase: `TodoWrite` (`merge=true`) with `{ "id": "phase-NN-...", "status": "in_progress" }`.
+- Only after **Verify** passes: `{ "id": "phase-NN-...", "status": "completed" }` (or `cancelled` if dropped). Never send the whole list, never use `merge=false`, never republish.
 
-**Files**
-- `[NEW]` `path/to/file` — [purpose]
-- `[MODIFY]` `path/to/file` — [exact change]
-
-**Contract**
-
-\`\`\`go
-type CostSummary struct {
-    VehicleID   int64
-    TotalAmount decimal.Decimal
-    SourceCount map[string]int
-}
-\`\`\`
-
-**Steps**
-1. [Action] — file `x`, symbol `y`; edge case: [null / zero / duplicate handling]
-2. [Action] — [migration follows expand & contract: add nullable column, dual write, backfill]
-3. [Action]
-
-**Verify:** `go test ./internal/... -run TestCostSummary` → [expected: PASS on n cases]
-**Risk & Rollback:** [risk] → [revert command / migration down]
-
----
-
-## Phase 02 — Core Domain Logic
-
-[Same seven elements, in the same order.]
-
----
-
-## Phase NN — Verification & Polish
-
-**Deliverable:** [full affected-suite green + edge cases covered]
-**Verification matrix**
-
-| Scenario | Input | Expected | Failure guard |
-| :--- | :--- | :--- | :--- |
-| Happy path | [valid data] | [success shape] | Fails if [null/zero] |
-| Boundary | [over limit] | [split/ rejection] | Fails if [silent clamp] |
-| Idempotency | [repeat submit] | [existing record returned] | Fails if [duplicate row] |
-
-**Steps:** run affected suites → vet/typecheck → lint → manual check of the one user-visible path.
-**Risk & Rollback:** [risk] → [revert the phase commits]
-```
-
-Keep every phase section structurally identical. The checklist proves *where* the agent is; the section proves *what it must do there*. Divergent shapes are where steps get skipped.
-
----
-
-## ▶️ Ticking Progress During Execution
-
-The plan UI is only useful if it moves. Per phase:
-
-1. Before touching code: `TodoWrite` with `merge=true` and `{ "id": "phase-01-foundation", "status": "in_progress" }`.
-2. After that phase's own **Verify** command actually passes: `{ "id": "phase-01-foundation", "status": "completed" }`. Never complete on assumption.
-3. Send only `{ "id", "status" }` for ticks. Never resend the list, never use `merge=false` while an item is still active.
-4. If the user changes direction and a phase is dead: mark it `cancelled` with `merge=true`. Do not republish the plan.
-5. When every phase is terminal, report the result against the checklist instead of leaving items `pending`.
-
----
-
-## ✅ Completeness Gate (run before `CreatePlan`)
-
-1. **Fact:** every path and symbol in the body was read during Stage 1.
-2. **Contract:** every signature change lists its affected call-sites.
-3. **Parity:** each `## Phase NN — …` heading has exactly one checklist item, ids equal `phase-NN-<slug>`.
-4. **Seven elements:** every phase carries Deliverable, Files, Contract, Steps, Verify, Risk & Rollback, Depends on — no silent omissions.
-5. **Verify commands:** each is a command that exists in this repo, with a stated expected result.
-6. **Schema safety:** any DB change is expand → dual write → backfill → switch reads → contract, never a destructive drop in one phase.
-7. **Budget:** estimated call size under ~4K tokens; oversized plans split, not trimmed of required elements.
-8. **Payload shape:** `name`, `overview`, `plan`, `todos` only; statuses in `pending` at publish time.
-
----
-
-## 🛑 Anti-Patterns
-
-- **DO NOT** create `plans/` folders, `plan.md`, or per-phase files. The deliverable is the plan UI.
-- **DO NOT** write 3-line phases ("implement the API"). A phase without a Contract element is a to-do item, not a plan step.
-- **DO NOT** delete required elements to fit the budget — compress wording, convert prose to tables, or split the phase.
-- **DO NOT** paste full function bodies into the plan; signatures and shapes carry the contract, implementations belong to execution.
-- **DO NOT** use ad-hoc checklist ids (`p1`, `task-3`, `Phase 1`): id mismatch breaks progress sync silently.
-- **DO NOT** hyphenate statuses in the checklist (`in-progress`): that spelling is for frontmatter files, and there are none here.
-- **DO NOT** track progress in prose or by editing the body text; only `TodoWrite` moves the UI.
-- **DO NOT** call `CreatePlan` more than once per feature.
-- **DO NOT** begin implementation before `CreatePlan` returns `create plan success uri=…`.
+**8-Point Gate (run before `CreatePlan`):**
+1. **Fact:** Every path/symbol read in Stage 1.
+2. **Contract:** Signature changes list all affected call sites.
+3. **Parity:** Headings `## Phase NN — ...` match `todos` ids (`phase-NN-<slug>`) 1:1.
+4. **Seven Elements:** All 7 elements present in every phase.
+5. **Verify:** Real repo commands + expected output.
+6. **Schema Safety:** DB changes follow Expand & Contract.
+7. **Budget:** Under ~4K tokens (split if larger, never strip elements).
+8. **Payload:** Only `name`, `overview`, `plan`, `todos`; all statuses `pending`.
